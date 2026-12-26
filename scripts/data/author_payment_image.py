@@ -24,7 +24,8 @@ def write_payment_image(authors, period: str, path: Path, font_dir: Path):
     text(92, 231, f"Amazon KDP · {period}", 29, muted)
     top = 305
     draw.rectangle((92, top, 1388, top + 60), fill=blue)
-    text(112, top + 17, "Auteur", 27, "white", True)
+    text(112, top + 17, "N°", 27, "white", True)
+    text(172, top + 17, "Auteur", 27, "white", True)
     for x, label in ((867, "Ex. nets"), (1057, "Part USD"), (1368, "Montant ajusté F CFA")):
         text(x, top + 17, label, 26, "white", True, "rt")
 
@@ -34,9 +35,10 @@ def write_payment_image(authors, period: str, path: Path, font_dir: Path):
             draw.rectangle((92, y, 1388, y + row_height), fill=stripe)
         name = row["author"]
         size = 28
-        while draw.textlength(name, font=ImageFont.truetype(str(regular), size)) > 590 and size > 19:
+        while draw.textlength(name, font=ImageFont.truetype(str(regular), size)) > 530 and size > 19:
             size -= 1
-        text(112, y + 12, name, size)
+        text(112, y + 12, f"{index + 1}.", 28)
+        text(172, y + 12, name, size)
         text(867, y + 12, row["net_units"], 28, anchor="rt")
         text(1057, y + 12, f"{row['share_usd']:.2f}".replace(".", ","), 28, anchor="rt")
         text(1368, y + 12, f"{row['adjusted_fcfa']:,}".replace(",", " "), 28, anchor="rt")

@@ -27,6 +27,7 @@ os.environ.setdefault("USE_S3_DATA", "true")
 from scripts.data.author_payment_image import write_payment_image
 from scripts.data.export_royalty_report import report_orders
 from src.config import EXCHANGE_RATES_HARDCODED, ROYALTY_EXCLUDED_TRANSLATORS
+from src.data.sales_history import sales_history_page
 from src.utils.exchange_rates import get_exchange_rates
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -151,10 +152,8 @@ def stage_bundle(args, cutoff, raw, catalog, directory):
     rows = report["sales_by_book_month"]
     if sum(row["net_units"] for row in rows) != sum(report["year_units"].values()):
         raise ValueError("Historical sales totals by title do not reconcile")
-    graph_data = json.dumps({"through": report["through"], "rows": rows}, ensure_ascii=False).replace("<", "\\u003c")
-    template = (ROOT / "scripts/data/kdp_sales_explorer.html").read_text(encoding="utf-8")
     (bundle / f"{prefix}-Historique-Ventes.html").write_text(
-        template.replace("__RESULAM_DATA__", graph_data), encoding="utf-8",
+        sales_history_page(rows, report["through"]), encoding="utf-8",
     )
     return bundle
 

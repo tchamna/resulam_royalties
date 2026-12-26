@@ -12,6 +12,7 @@ import pandas as pd
 
 from src.config import BOOKS_DATABASE_PATH, NET_REVENUE_PERCENTAGE
 from src.data.processor import DataLoader, load_and_process_all_data
+from src.data.sales_history import monthly_book_sales
 
 
 def report_orders(args):
@@ -69,12 +70,6 @@ def report_orders(args):
     completed_month = args.through.month
     if args.through.day < monthrange(year, completed_month)[1]:
         completed_month -= 1
-    monthly_sales = (
-        history.assign(month=dates.dt.strftime("%Y-%m"))
-        .groupby(["month", "Language", "Title"], dropna=False)["Net Units Sold"].sum()
-        .reset_index().rename(columns={"Language": "language", "Title": "title", "Net Units Sold": "net_units"})
-    )
-
     gross = float(sales["Royalty USD"].sum())
     net = gross * NET_REVENUE_PERCENTAGE
     years = history.groupby("Year Sold")["Net Units Sold"].sum().astype(int)
@@ -117,7 +112,7 @@ def report_orders(args):
         "year_units": years.sort_index().to_dict(),
         "authors": authors.to_dict(orient="records"),
         "author_title_sales": author_title_sales,
-        "sales_by_book_month": monthly_sales.to_dict(orient="records"),
+        "sales_by_book_month": monthly_book_sales(history),
         "comparison_through_month": completed_month,
         "year_units_matched_period": (
             history.loc[dates.dt.month.le(completed_month)]

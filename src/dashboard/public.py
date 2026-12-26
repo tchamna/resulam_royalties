@@ -32,6 +32,7 @@ from ..visualization import SalesCharts, AuthorCharts, GeographicCharts, Summary
 from ..visualization.earning_history import EarningHistoryCharts
 from ..utils.chatbot import ChatbotEngine
 from ..utils.chatbot_llm import LLMChatbotEngine
+from ..data.sales_history import monthly_book_sales, sales_history_page
 
 
 def sort_with_accents(items: list) -> list:
@@ -495,6 +496,13 @@ class PublicDashboard:
             assets_url_path=assets_url_path,
         )
         
+        stats_path = f"{prefix.rstrip('/')}/historique-ventes"
+        stats_html = sales_history_page(monthly_book_sales(self.royalties))
+
+        @self.app.server.get(stats_path)
+        def public_sales_history():
+            return stats_html, 200, {"Cache-Control": "no-cache"}
+
         # Set secret key for session persistence across restarts
         import os
         self.app.server.secret_key = os.getenv('FLASK_SECRET_KEY', 'resulam-royalties-secret-key-2025')
@@ -1102,7 +1110,13 @@ class PublicDashboard:
                     html.P(
                         f"Book Sales Analysis: 2015 - {CURRENT_YEAR}",
                         className="text-center text-muted mb-4"
-                    )
+                    ),
+                    html.Div(
+                        dbc.Button("Sales history by book and language",
+                                   href=f"{self.app.config.requests_pathname_prefix.rstrip('/')}/historique-ventes",
+                                   color="info", outline=True),
+                        className="text-center mb-3",
+                    ),
                 ], width=12),
             ]),
             dbc.Row([
