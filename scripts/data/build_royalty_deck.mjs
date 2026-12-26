@@ -188,10 +188,10 @@ if (external && report.sales_by_book_month?.length) {
     xAxis: { textStyle: { typeface: font, fontSize: "13pt" } },
     yAxis: { minimumScale: 0, textStyle: { typeface: font, fontSize: "12pt" } },
   });
-  foot(page, comparable
+  const scope = comparable
     ? "Les cinq langues ou catégories ayant enregistré le plus de ventes sur la période historique comparée."
-    : `Les cinq premières langues ou catégories de l’historique. * ${year} au ${closingDate}.`);
-
+    : `Les cinq premières langues ou catégories de l’historique. * ${year} au ${closingDate}.`;
+  foot(page, `${scope}\nDétail mensuel par titre et par langue sur https://africanlanguagelibrary.tchamna.com/historique-ventes`);
 }
 
 const marketplaces = {
@@ -284,74 +284,6 @@ if (external && report.author_title_sales) {
     table(page, ["Auteur", "Titre", "Exemplaires nets"], pageRows, [284, 683, 161],
       { top: 179, rowHeight: 52, size: 14, textColumns: 2 });
     foot(page, "Un exemplaire coécrit compte pour chacun de ses coauteurs.");
-  }
-}
-
-if (external && report.sales_by_book_month?.length) {
-  const languageNames = {
-    "Other": "Autres titres",
-    "English-French": "Anglais–français",
-    "African Names": "Prénoms africains",
-  };
-  const byLanguage = Map.groupBy(report.sales_by_book_month, ({ language }) => language);
-  const label = (language) => languageNames[language] ?? language;
-  const compare = (a, b) => a.localeCompare(b, "fr");
-  const rows = [...byLanguage.keys()].sort((a, b) => compare(label(a), label(b))).flatMap((language) => {
-    const byTitle = Map.groupBy(byLanguage.get(language), ({ title }) => title);
-    return [...byTitle.keys()].sort(compare).flatMap((title) => {
-      const byYear = Map.groupBy(byTitle.get(title), ({ month }) => month.slice(0, 4));
-      return [...byYear.keys()].sort().reverse().map((salesYear) => {
-        const counts = new Map(byYear.get(salesYear).map(({ month, net_units }) => [month, net_units]));
-        return { language, title, salesYear, counts };
-      });
-    });
-  });
-  const rowsPerSlide = 11;
-  const entriesPerIndexColumn = 15;
-  const indexCapacity = entriesPerIndexColumn * 2;
-  const firstMonthlySlide = deck.slides.items.length + Math.ceil(byLanguage.size / indexCapacity) + 1;
-  const firstSlideByLanguage = new Map();
-  for (const [index, row] of rows.entries()) {
-    if (!firstSlideByLanguage.has(row.language)) {
-      firstSlideByLanguage.set(row.language, firstMonthlySlide + Math.floor(index / rowsPerSlide));
-    }
-  }
-  const indexRows = [...firstSlideByLanguage].map(([language, page]) => [label(language), String(page)]);
-  for (let offset = 0; offset < indexRows.length; offset += indexCapacity) {
-    const indexPage = slide(offset ? "Index des ventes mensuelles (suite)" : "Index des ventes mensuelles",
-      "La page indiquée ouvre le détail par livre pour chaque langue ou catégorie");
-    for (let column = 0; column < 2; column++) {
-      const start = offset + column * entriesPerIndexColumn;
-      const entries = indexRows.slice(start, Math.min(start + entriesPerIndexColumn, offset + indexCapacity));
-      if (entries.length) table(indexPage, ["Langue ou catégorie", "Page"], entries, [417, 116],
-        { left: 76 + column * 595, top: 181, rowHeight: 25, size: 13 });
-    }
-    foot(indexPage, `Source Amazon KDP. Données arrêtées au ${closingDate}.`);
-  }
-
-  const monthLabels = ["Jan.", "Fév.", "Mars", "Avr.", "Mai", "Juin", "Juil.", "Août", "Sep.", "Oct.", "Nov.", "Déc."];
-  const closingMonth = report.through.slice(0, 7);
-  for (let offset = 0; offset < rows.length; offset += rowsPerSlide) {
-    const pageRows = rows.slice(offset, offset + rowsPerSlide);
-    const page = slide("Ventes mensuelles par livre",
-      "Exemplaires nets après remboursements, par langue et par année",
-      [...new Set(pageRows.map(({ language, title }) => `${label(language)} — ${title}`))].join("\n"));
-    table(page, ["Langue", "Titre", "Année", ...monthLabels, "Total"], pageRows.map((row, index) => {
-      const previous = pageRows[index - 1];
-      const sameLanguage = previous?.language === row.language;
-      const sameTitle = sameLanguage && previous.title === row.title;
-      const title = row.title.length > 62
-        ? `${row.title.slice(0, 60).replace(/\s+\S*$/, "")}…`
-        : row.title;
-      const months = monthLabels.map((_, monthIndex) => {
-        const month = `${row.salesYear}-${String(monthIndex + 1).padStart(2, "0")}`;
-        return month > closingMonth ? "–" : units(row.counts.get(month) ?? 0);
-      });
-      const total = [...row.counts.values()].reduce((sum, value) => sum + value, 0);
-      return [sameLanguage ? "" : label(row.language), sameTitle ? "" : title, row.salesYear, ...months, units(total)];
-    }), [116, 315, 62, ...monthLabels.map(() => 48), 59],
-    { top: 174, rowHeight: 35, size: 10.5, textColumns: 2, padding: 5 });
-    foot(page, `Arrêté au ${closingDate}. Le tableau présente les années avec des ventes ou des remboursements. Titres complets dans les notes.`);
   }
 }
 

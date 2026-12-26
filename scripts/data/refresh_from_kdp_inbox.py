@@ -100,6 +100,7 @@ def whatsapp_message(report, cutoff):
         f"jusqu’au {cutoff.day} {MONTHS[cutoff.month - 1]} {cutoff.year}. "
         "L’image récapitule les ventes nettes et les redevances de chaque auteur. "
         "La présentation détaille aussi les ventes de chacun de vos livres.\n"
+        f"Consultez le détail mensuel par titre ou par langue en ligne.\n{SITE}/historique-ventes\n"
         f"{trend}\nMerci pour votre travail et votre engagement en faveur de nos langues.{greeting}\n\n"
         "Shck Tchamna\nResulam\n"
     )
