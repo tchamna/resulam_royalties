@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Resulam · Historique des ventes</title>
+<style>
+  :root {color:#152943;background:#f5f7fa;font-family:"Charis SIL",Georgia,serif}
+  body {margin:0}
+  main {max-width:1050px;margin:auto;padding:3rem clamp(1rem,4vw,3rem)}
+  h1 {font-size:clamp(2rem,5vw,3rem);margin:.35rem 0}
+  p {margin:.5rem 0 1.5rem;color:#475c71}
+  strong {color:#9d3b23}
+  section {background:white;border:1px solid #dce4ed;padding:1.2rem}
+  .filters {display:grid;grid-template-columns:1fr 2fr 1fr;gap:1rem}
+  label {display:grid;align-content:start;gap:.35rem}
+  select,input,button {font:inherit;padding:.55rem;color:#152943;border:1px solid #9fb0c1;background:white;min-width:0}
+  button {cursor:pointer;color:#fff;background:#244d76;border:0}
+  canvas {width:100%;height:310px;display:block;margin:1rem 0}
+  table {border-collapse:collapse;width:100%;margin-top:.8rem}
+  th,td {padding:.6rem .75rem;text-align:left;border-bottom:1px solid #dce4ed}
+  th+th,td+td{text-align:right}
+  th {background:#244d76;color:white}
+  .periods {max-height:22rem;overflow:auto}
+  @media(max-width:640px){.filters{grid-template-columns:1fr}main{padding-top:1.5rem}}
+</style>
+</head>
+<body><main>
+<strong>RESULAM</strong>
+<h1>Historique des ventes</h1>
+<p>Amazon KDP · Exemplaires nets après remboursements · Export du <span id="cutoff"></span></p>
+<section>
+<div class="filters">
+  <label>Langue <select id="lang"><option value="">Toutes les langues</option></select></label>
+  <label>Livre <input id="query" type="search" placeholder="Rechercher un titre" aria-label="Rechercher un titre"><select id="book" aria-label="Livre"></select></label>
+  <label>Regroupement <select id="group"><option value="year">Par année</option><option value="month">Par mois</option></select></label>
+</div>
+<p id="caption" aria-live="polite"></p>
+<canvas id="chart" role="img" aria-label="Graphique des exemplaires nets par période"></canvas>
+<button id="csv" type="button">Télécharger les totaux affichés (CSV)</button>
+<div class="periods"><table><thead><tr><th scope="col">Période</th><th scope="col">Exemplaires nets</th></tr></thead><tbody id="records"></tbody></table></div>
+</section>
+</main>
+<script id="data" type="application/json">__RESULAM_DATA__</script>
+<script>
+  const { through, rows } = JSON.parse(document.querySelector("#data").textContent);
+  const byId = (id) => document.getElementById(id);
+  const language = byId("lang"), book = byId("book"), query = byId("query"), group = byId("group");
+  const canvas = byId("chart");
+  const number = new Intl.NumberFormat("fr-FR");
+  const monthFormat = new Intl.DateTimeFormat("fr-FR", { month:"short", year:"numeric", timeZone:"UTC" });
+  const dayFormat = new Intl.DateTimeFormat("fr-FR", { dateStyle:"long", timeZone:"UTC" });
+  const dateFor = (period) => new Date(period + "T00:00:00Z");
+  byId("cutoff").textContent = dayFormat.format(dateFor(through));
+  const fold = (value) => value.normalize("NFKD").replace(/\p{Mark}/gu,"").toLowerCase();
+  const labels = (values) => [...new Set(values)].sort((a,b)=>a.localeCompare(b,"fr"));
+  for (const value of labels(rows.map(r=>r.language))) language.add(new Option(value,value));
+  const months = [];
+  const cursor = dateFor(rows[0].month + "-01");
+  const end = through.slice(0,7);
+  while (cursor.toISOString().slice(0,7) <= end) {
+    months.push(cursor.toISOString().slice(0,7));
+    cursor.setUTCMonth(cursor.getUTCMonth()+1);
+  }
+  let displayed = [];
+
+  function updateBooks() {
+    const previous = book.value;
+    const search = fold(query.value.trim());
+    const titles = labels(rows.filter(r=>(!language.value || language.value===r.language)
+      && (!search || fold(r.title).includes(search))).map(r=>r.title));
+    book.replaceChildren(new Option(search ? "Tous les titres correspondants" : "Tous les livres",""));
+    for (const title of titles) book.add(new Option(title,title));
+    if (titles.includes(previous)) book.value = previous;
+    render();
+  }
+
+  function render() {
+    const monthly = group.value === "month";
+    const bucket = (m) => monthly ? m : m.slice(0,4);
+    const search = fold(query.value.trim());
+    const sums = new Map([...new Set(months.map(bucket))].map(label=>[label,0]));
+    for (const row of rows) {
+      if (language.value && language.value!==row.language) continue;
+      if (book.value && book.value!==row.title) continue;
+      if (search && !fold(row.title).includes(search)) continue;
+      const key = bucket(row.month);
+      sums.set(key, (sums.get(key) ?? 0) + row.net_units);
+    }
+    displayed = [...sums.entries()];
+    const count = displayed.reduce((total, entry)=>total+entry[1],0);
+    byId("caption").textContent = number.format(count) + " exemplaires nets sur l’historique affiché.";
+    const body = byId("records");
+    body.replaceChildren();
+    for (const [period, value] of [...displayed].reverse()) {
+      const row = body.insertRow();
+      row.insertCell().textContent = monthly ? monthFormat.format(dateFor(period + "-01")) : period;
+      row.insertCell().textContent = number.format(value);
+    }
+    draw(displayed);
+  }
+
+  function draw(values) {
+    const ratio = window.devicePixelRatio || 1;
+    const width = canvas.clientWidth, height = canvas.clientHeight;
+    canvas.width = width * ratio;
+    canvas.height = height * ratio;
+    const ctx = canvas.getContext("2d");
+    ctx.scale(ratio, ratio);
+    const left=55, top=18, right=15, bottom=38;
+    const plotWidth=width-left-right, plotHeight=height-top-bottom;
+    const upper=Math.max(1,...values.map(v=>v[1])), lower=Math.min(0,...values.map(v=>v[1]));
+    const y = (n) => top + (upper - n) * plotHeight / (upper-lower);
+    const step=plotWidth/Math.max(1,values.length);
+    ctx.font="13px Charis SIL, Georgia";
+    for (const n of new Set([lower,0,Math.round(upper/2),upper])) {
+      ctx.strokeStyle="#dce4ed";ctx.beginPath();ctx.moveTo(left,y(n));ctx.lineTo(width-right,y(n));ctx.stroke();
+      ctx.fillStyle="#475c71";ctx.textAlign="right";ctx.textBaseline="middle";ctx.fillText(number.format(n),left-8,y(n));
+    }
+    const every=Math.max(1,Math.ceil(values.length/Math.max(3,Math.floor(plotWidth/72))));
+    values.forEach(([period,n],i)=>{
+      const x=left+i*step;
+      ctx.fillStyle=i===values.length-1 ? "#9d3b23" : "#244d76";
+      ctx.fillRect(x+step*.12,Math.min(y(n),y(0)),step*.76,Math.abs(y(n)-y(0)));
+      if (i%every===0 || i===values.length-1) {
+        ctx.fillStyle="#475c71";ctx.textAlign="center";ctx.textBaseline="top";
+        const label=period.length===7 ? monthFormat.format(dateFor(period+"-01")) : period;
+        ctx.fillText(label,x+step/2,height-bottom+10);
+      }
+    });
+  }
+
+  [language,query].forEach(el=>el.addEventListener(el===query?"input":"change",updateBooks));
+  [book,group].forEach(el=>el.addEventListener("change",render));
+  window.addEventListener("resize",()=>draw(displayed));
+  byId("csv").addEventListener("click",()=>{
+    const csv="\uFEFFPériode;Exemplaires nets\n"+displayed.map(row=>row.join(";")).join("\n");
+    const url=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));
+    const link=document.createElement("a");link.href=url;link.download="Resulam-ventes-"+group.value+".csv";
+    link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  });
+  updateBooks();
+</script>
+</body>
+</html>

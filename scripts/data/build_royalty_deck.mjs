@@ -54,7 +54,7 @@ function slide(title, subtitle, notes = "") {
   return page;
 }
 
-function table(page, header, data, widths, { top = 195, rowHeight = 35, size = 15, left = 76 } = {}) {
+function table(page, header, data, widths, { top = 195, rowHeight = 35, size = 15, left = 76, textColumns = 1 } = {}) {
   const values = [header, ...data];
   const width = widths.reduce((total, value) => total + value, 0);
   const grid = page.tables.add({
@@ -72,7 +72,7 @@ function table(page, header, data, widths, { top = 195, rowHeight = 35, size = 1
       cell.text.style = {
         typeface: font, fontSize: `${size}pt`, bold: rowIndex === 0,
         color: rowIndex === 0 ? "#FFFFFF" : ink,
-        alignment: columnIndex === 0 ? "left" : "right", verticalAlignment: "middle",
+        alignment: columnIndex < textColumns ? "left" : "right", verticalAlignment: "middle",
       };
     }
   }
@@ -120,15 +120,33 @@ if (external) {
 }
 foot(summary, "Les données KDP restent provisoires à la date d’extraction.");
 
-const historical = slide("Historique des ventes", "Exemplaires nets par année dans les exports disponibles.",
-  report.history_workbook ? `Historique antérieur, ${report.history_workbook}, Combined Sales.` : "");
-const annual = Object.entries(report.year_units);
+const comparable = report.year_units_matched_period;
+const comparisonMonth = comparable
+  ? new Intl.DateTimeFormat("fr-FR", { month: "long", timeZone: "UTC" })
+    .format(new Date(Date.UTC(year, report.comparison_through_month - 1, 1))) : null;
+const previousComparable = comparable?.[year - 1];
+const recentComparable = comparable?.[year];
+const change = previousComparable > 0 ? recentComparable / previousComparable - 1 : null;
+const percent = new Intl.NumberFormat("fr-FR", { style: "percent", maximumFractionDigits: 1 });
+const matchedPeriod = comparisonMonth === "janvier" ? "en janvier" : `de janvier à ${comparisonMonth}`;
+const historyNotes = comparable
+  ? "Exemplaires nets Amazon KDP sur les mêmes mois complets pour chaque année."
+  : report.history_workbook ? `Historique antérieur, ${report.history_workbook}, Combined Sales.` : "";
+const historical = slide(
+  change < 0 ? "Les ventes reculent" : "Historique des ventes",
+  change !== null
+    ? `${units(recentComparable)} exemplaires nets ${matchedPeriod} ${year}, contre ${units(previousComparable)} en ${year - 1} (${percent.format(change)})`
+    : "Exemplaires nets par année dans les exports disponibles",
+  historyNotes,
+);
+const annual = Object.entries(comparable ?? report.year_units);
 const upper = Math.ceil(Math.max(...annual.map(([, value]) => value)) / 100) * 100;
 historical.charts.add("bar", {
   position: { left: 76, top: 198, width: 1128, height: 400 },
-  categories: annual.map(([label]) => label === String(year) ? `${label}*` : label),
+  categories: annual.map(([label]) => !comparable && label === String(year) ? `${label}*` : label),
   series: [{
-    name: "Exemplaires nets", values: annual.map(([, value]) => value), fill: blue,
+    name: "Exemplaires nets",
+    values: annual.map(([, value]) => value), fill: blue,
     points: [{ idx: annual.findIndex(([label]) => label === String(year)), fill: terracotta }],
   }],
   hasLegend: false,
@@ -136,7 +154,43 @@ historical.charts.add("bar", {
   xAxis: { textStyle: { typeface: font, fontSize: "13pt", fill: ink } },
   yAxis: { minimumScale: 0, maximumScale: upper, textStyle: { typeface: font, fontSize: "12pt", fill: ink } },
 });
-foot(historical, `* ${year} au ${closingDate}. Les années précédentes reflètent la couverture des archives disponibles.`);
+foot(historical, comparable
+  ? `Chaque barre représente les ventes ${matchedPeriod} de l’année indiquée.`
+  : `* ${year} au ${closingDate}. Les années précédentes reflètent la couverture des archives disponibles.`);
+
+if (external && report.sales_by_book_month?.length) {
+  const totals = new Map();
+  const completedMonth = report.comparison_through_month || 12;
+  for (const entry of report.sales_by_book_month) {
+    const [salesYear, month] = entry.month.split("-");
+    if (Number(month) > completedMonth) continue;
+    const series = totals.get(entry.language) ?? new Map();
+    series.set(salesYear, (series.get(salesYear) ?? 0) + entry.net_units);
+    totals.set(entry.language, series);
+  }
+  const recentYears = Object.keys(report.year_units).slice(-6);
+  const palette = [blue, terracotta, "#497A9B", "#795E86", "#526151"];
+  const sum = (counts) => [...counts.values()].reduce((a, b) => a + b, 0);
+  const leaders = [...totals.entries()].sort((a, b) => sum(b[1]) - sum(a[1])).slice(0, palette.length);
+  const page = slide("Historique des ventes par langue",
+    comparable ? "Exemplaires nets sur les mêmes mois complets pour chaque année"
+      : "Exemplaires nets par année dans les exports disponibles");
+  page.charts.add("line", {
+    position: { left: 76, top: 192, width: 1128, height: 408 },
+    categories: recentYears.map((label) => !comparable && label === String(year) ? label + "*" : label),
+    series: leaders.map(([name, values], index) => ({
+      name, values: recentYears.map((label) => values.get(label) ?? 0),
+      fill: palette[index], line: { style: "solid", fill: palette[index], width: 2.5 },
+    })),
+    hasLegend: true,
+    legend: { position: "bottom", textStyle: { typeface: font, fontSize: "12pt" } },
+    xAxis: { textStyle: { typeface: font, fontSize: "13pt" } },
+    yAxis: { minimumScale: 0, textStyle: { typeface: font, fontSize: "12pt" } },
+  });
+  foot(page, comparable
+    ? "Cinq langues les plus vendues dans l’historique. Période comparée " + matchedPeriod + "."
+    : "Cinq langues les plus vendues dans l’historique. * " + year + " au " + closingDate + ".");
+}
 
 const marketplaces = {
   "Amazon.com": "États-Unis", "Amazon.fr": "France", "Amazon.ca": "Canada", "Amazon.de": "Allemagne",
@@ -179,7 +233,16 @@ if (!external) {
     ["Part de Resulam avant minimum", usd(report.publisher_usd)],
     ["Total auteurs avec minimum de 5 $", usd(report.adjusted_author_total_usd)],
   ], [780, 348], { rowHeight: 53, size: 18 });
-  foot(share, `Total ajusté de ${units(report.adjusted_author_total_fcfa)} F CFA au taux de 655 F CFA par dollar, arrondi au multiple de 5 supérieur par auteur.\nVérifier l’attribution des ${report.author_review_title_count} titres signalés avant tout versement.`);
+  let creditsNote = `Vérifier l’attribution des ${report.author_review_title_count} titres signalés avant tout versement.`;
+  if (report.translator_excluded_title_count) {
+    creditsNote = "Les crédits de traduction seuls sont exclus du calcul des parts d’auteur.";
+  } else if (report.reviewed_title_count) {
+    const translationNote = report.paid_translation_title_count
+      ? `Pour ${report.paid_translation_title_count} titres, traduction déjà rémunérée et sans part supplémentaire.`
+      : `Part des traducteurs à confirmer pour ${report.translator_review_title_count} titres.`;
+    creditsNote = `${report.reviewed_title_count} titres vérifiés, dont ${report.corrected_title_count} corrigés. ${translationNote}`;
+  }
+  foot(share, `Total ajusté de ${units(report.adjusted_author_total_fcfa)} F CFA au taux de 655 F CFA par dollar, arrondi au multiple de 5 supérieur par auteur.\n${creditsNote}`);
   share.speakerNotes.text = `${sources}\nTaux vers l’USD utilisés : ${JSON.stringify(report.rates_to_usd)}. Source des taux : ${report.rates_source}.`;
 }
 
@@ -194,6 +257,32 @@ for (let start = 0; start < reportAuthors.length; start += 10) {
       row.author, units(row.net_units), usd(row.share_usd), usd(row.adjusted_usd), units(row.adjusted_fcfa),
     ]), [480, 142, 150, 168, 188], { rowHeight: 34, size: 14 });
   foot(authors, "Un exemplaire coécrit compte pour chaque auteur associé dans ce tableau.");
+}
+
+if (external && report.author_title_sales) {
+  const pages = [];
+  let rows = [];
+  for (const group of report.author_title_sales) {
+    for (let start = 0; start < group.titles.length; start += 7) {
+      const books = group.titles.slice(start, start + 7);
+      if (rows.length && rows.length + books.length > 7) {
+        pages.push(rows);
+        rows = [];
+      }
+      rows.push(...books.map((book) => [group.author, book.title, units(book.net_units)]));
+    }
+  }
+  if (rows.length) pages.push(rows);
+  for (const [index, pageRows] of pages.entries()) {
+    const page = slide(
+      index ? "Ventes par livre et par auteur (suite)" : "Ventes par livre et par auteur",
+      period,
+      "Exemplaires nets par titre et par auteur crédité. Les formats d’un même titre sont regroupés.",
+    );
+    table(page, ["Auteur", "Titre", "Exemplaires nets"], pageRows, [284, 683, 161],
+      { top: 179, rowHeight: 52, size: 14, textColumns: 2 });
+    foot(page, "Un exemplaire coécrit compte pour chacun de ses coauteurs.");
+  }
 }
 
 if (previewDir) {

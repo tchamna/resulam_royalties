@@ -17,4 +17,14 @@ The shared royalty processor excludes the translation-only credits confirmed by 
 
 ## Library refresh
 
+### Automatic inbox update
+
+Save an unfiltered Lifetime Orders XLSX in **KDP Inbox** under the mounted RoyaltiesResulam Drive folder. Leave Amazon's download filename in place to use the file's local modification date as the cutoff. If the cutoff differs from the download date, use the name **KDP_Orders_Lifetime_YYYY-MM-DD.xlsx** with the actual cutoff.
+
+The **Resulam KDP Inbox** Windows task checks every five minutes while the account is signed in and Drive is mounted. The job validates lifetime coverage, prepares the files, conditionally uploads the workbook to the private production bucket, and verifies the workbook fingerprint on the public site. It uses the existing GitHub deployment if the running dashboard has not picked up the upload. A processed workbook is recognized by checksum. Existing shared reports are never overwritten by a different workbook.
+
+After the live site refreshes, a dated folder appears in **KDP Reports** with the WhatsApp message, external PowerPoint, one-page payment PNG, and searchable HTML sales history. The history shows monthly and yearly sales by language and book and can export the displayed series. Review the package before sharing it to the WhatsApp group. The job does not send messages. Failures and private rollback copies are recorded in **data/kdp-inbox**.
+
+For installation on another Windows workstation, run **scripts/data/install_kdp_inbox_task.ps1** with the local Drive folder, Python interpreter with the project dependencies plus Pillow, Node and bundled Artifact Tool paths, Charis SIL font folder, and the review group name. To test without publishing, run the Python inbox module with **--preview**, a local catalog, and separate state and report directories.
+
 A public refresh needs a complete lifetime Orders export. Check that historical years remain present, the expected current year and cutoff are covered, and the units and royalties reconcile. Deploy the updated S3 sync code before refreshing the public numbers. Upload the validated workbook to the configured private S3 bucket under the current-year name, such as `KDP_OrdersResulamBookSales2015_2026RoyaltiesReportsHistory.xlsx`. The sync looks for that object first and downloads the prior year's history if the new object is missing. While using the prior year, it also watches for the first current-year upload. Restart the dashboard after publication so it reloads its in-memory data. Verify the loaded workbook, year and sales totals on the public site.

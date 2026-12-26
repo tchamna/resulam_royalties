@@ -9,6 +9,7 @@ Run this file to start the dashboard server.
 import sys
 import os
 import argparse
+from hashlib import sha256
 from pathlib import Path
 from flask import redirect
 from werkzeug.middleware.dispatcher import DispatcherMiddleware
@@ -99,7 +100,10 @@ def main():
     # Load and process data
     print("\n📊 Loading and processing data...")
     try:
+        workbook_digest = sha256(royalties_path.read_bytes()).hexdigest()
         data = load_and_process_all_data(books_path, royalties_path)
+        if sha256(royalties_path.read_bytes()).hexdigest() != workbook_digest:
+            raise RuntimeError("The royalty workbook changed during loading")
         print(f"✅ Data loaded successfully!")
         print(f"   - Books: {len(data['books'])} records")
         print(f"   - Royalties: {len(data['royalties_history'])} records")
@@ -161,6 +165,10 @@ def main():
             @server.route("/authors")
             def _authors_redirect():
                 return redirect("/authors/")
+
+            @server.get("/api/sales-data-status")
+            def _sales_data_status():
+                return {"workbook_sha256": workbook_digest}, 200, {"Cache-Control": "no-store"}
 
             # Mount the authors Dash app at /authors
             server.wsgi_app = DispatcherMiddleware(

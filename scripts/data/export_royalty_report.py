@@ -2,6 +2,7 @@
 
 import argparse
 import json
+from calendar import monthrange
 from datetime import date
 from hashlib import sha256
 from math import isclose
@@ -47,6 +48,33 @@ def report_orders(args):
     authors["adjusted_fcfa"] = ((cents * 655 + 499) // 500) * 5
     authors = authors.sort_values("share_usd", ascending=False).reset_index()
 
+    title_names = (
+        author_rows.groupby(["Authors_Exploded", "Title"])["Net Units Sold"]
+        .sum().rename("net_units").reset_index()
+    )
+    author_title_sales = []
+    for row in authors.itertuples(index=False):
+        books = title_names.loc[title_names["Authors_Exploded"].eq(row.author)]
+        books = books.sort_values(["net_units", "Title"], ascending=[False, True])
+        author_title_sales.append({
+            "author": row.author,
+            "net_units": int(row.net_units),
+            "titles": [
+                {"title": book.Title, "net_units": int(book.net_units)}
+                for book in books.itertuples(index=False)
+            ],
+        })
+
+    dates = pd.to_datetime(history["Royalty Date"])
+    completed_month = args.through.month
+    if args.through.day < monthrange(year, completed_month)[1]:
+        completed_month -= 1
+    monthly_sales = (
+        history.assign(month=dates.dt.strftime("%Y-%m"))
+        .groupby(["month", "Language", "Title"], dropna=False)["Net Units Sold"].sum()
+        .reset_index().rename(columns={"Language": "language", "Title": "title", "Net Units Sold": "net_units"})
+    )
+
     gross = float(sales["Royalty USD"].sum())
     net = gross * NET_REVENUE_PERCENTAGE
     years = history.groupby("Year Sold")["Net Units Sold"].sum().astype(int)
@@ -88,6 +116,15 @@ def report_orders(args):
         "market_units": sales.groupby("Marketplace")["Net Units Sold"].sum().astype(int).sort_values(ascending=False).to_dict(),
         "year_units": years.sort_index().to_dict(),
         "authors": authors.to_dict(orient="records"),
+        "author_title_sales": author_title_sales,
+        "sales_by_book_month": monthly_sales.to_dict(orient="records"),
+        "comparison_through_month": completed_month,
+        "year_units_matched_period": (
+            history.loc[dates.dt.month.le(completed_month)]
+            .groupby("Year Sold")["Net Units Sold"].sum()
+            .reindex(years.index, fill_value=0).astype(int).sort_index().to_dict()
+            if completed_month and args.history is None else None
+        ),
         "titles": titles.to_dict(orient="records"),
         "author_review_title_count": int(review["Title"].nunique()),
     }
