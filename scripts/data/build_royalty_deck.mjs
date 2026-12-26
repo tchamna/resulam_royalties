@@ -96,15 +96,16 @@ cover.images.add({
   position: { left: 634, top: 163, width: 590, height: 329 },
 });
 text(cover, "publisher", "RESULAM", 76, 87, 500, 44, 21, { bold: true, color: terracotta });
-text(cover, "title", "Livres vendus\npar Resulam", 76, 171, 555, 190, 55, { bold: true });
-text(cover, "subtitle", "Ventes et redevances Amazon KDP", 76, 398, 555, 48, 22, { color: blue });
-text(cover, "period", period, 76, 469, 555, 48, 19, { color: secondary });
-text(cover, "status", external ? "Bilan provisoire · Version externe" : "Bilan provisoire · Document interne",
+text(cover, "title", "Bilan des ventes\net des redevances", 76, 181, 555, 163, 45, { bold: true });
+text(cover, "subtitle", external ? "Rapport aux auteurs sur les ventes Amazon KDP" : "Rapport interne sur les ventes Amazon KDP",
+  76, 360, 555, 70, 19, { color: blue });
+text(cover, "period", period, 76, 455, 555, 48, 19, { color: secondary });
+text(cover, "status", "Données provisoires",
   76, 638, 555, 34, 14, { color: terracotta });
 text(cover, "illustration credit", "Illustration Poo Nufi", 634, 504, 590, 28, 12, { color: secondary });
 cover.speakerNotes.text = `${sources}\nIllustration de couverture : projet Poo Nufi de Resulam, web/home-hero.jpg.`;
 
-const summary = slide(`${units(report.net_units)} livres vendus`, `${period}. Ventes nettes après remboursements.`);
+const summary = slide(`${units(report.net_units)} exemplaires vendus`, `${period}. Les chiffres tiennent compte des remboursements.`);
 const formats = { Paper: "Broché", Ebook: "Livre numérique", HardCover: "Relié", Unknown: "Format non identifié" };
 const formatRows = Object.entries(report.format_units).sort((a, b) => b[1] - a[1]);
 table(summary, ["Format", "Exemplaires nets"], formatRows.map(([label, count]) => [formats[label] ?? label, units(count)]),
@@ -133,7 +134,7 @@ const historyNotes = comparable
   ? "Exemplaires nets Amazon KDP sur les mêmes mois complets pour chaque année."
   : report.history_workbook ? `Historique antérieur, ${report.history_workbook}, Combined Sales.` : "";
 const historical = slide(
-  change < 0 ? "Les ventes reculent" : "Historique des ventes",
+  change < 0 ? `Recul des ventes en ${year}` : "Évolution annuelle des ventes",
   change !== null
     ? `${units(recentComparable)} exemplaires nets ${matchedPeriod} ${year}, contre ${units(previousComparable)} en ${year - 1} (${percent.format(change)})`
     : "Exemplaires nets par année dans les exports disponibles",
@@ -172,8 +173,8 @@ if (external && report.sales_by_book_month?.length) {
   const palette = [blue, terracotta, "#497A9B", "#795E86", "#526151"];
   const sum = (counts) => [...counts.values()].reduce((a, b) => a + b, 0);
   const leaders = [...totals.entries()].sort((a, b) => sum(b[1]) - sum(a[1])).slice(0, palette.length);
-  const page = slide("Historique des ventes par langue",
-    comparable ? "Exemplaires nets sur les mêmes mois complets pour chaque année"
+  const page = slide("Évolution des ventes par langue",
+    comparable ? `Exemplaires nets ${matchedPeriod} de chaque année`
       : "Exemplaires nets par année dans les exports disponibles");
   page.charts.add("line", {
     position: { left: 76, top: 192, width: 1128, height: 408 },
@@ -188,8 +189,40 @@ if (external && report.sales_by_book_month?.length) {
     yAxis: { minimumScale: 0, textStyle: { typeface: font, fontSize: "12pt" } },
   });
   foot(page, comparable
-    ? "Cinq langues les plus vendues dans l’historique. Période comparée " + matchedPeriod + "."
-    : "Cinq langues les plus vendues dans l’historique. * " + year + " au " + closingDate + ".");
+    ? "Les cinq langues ou catégories ayant enregistré le plus de ventes sur la période historique comparée."
+    : `Les cinq premières langues ou catégories de l’historique. * ${year} au ${closingDate}.`);
+
+  const featuredTitle = "Conversations de base en langue ewondo";
+  const titleRows = report.sales_by_book_month.filter(({ title, language }) =>
+    title === featuredTitle && language === "Ewondo");
+  const featuredLanguage = leaders[0]?.[0] ?? report.sales_by_book_month[0].language;
+  const sampleRows = titleRows.length ? titleRows
+    : report.sales_by_book_month.filter(({ language }) => language === featuredLanguage);
+  const counts = new Map();
+  for (const entry of sampleRows) {
+    counts.set(entry.month, (counts.get(entry.month) ?? 0) + entry.net_units);
+  }
+  const firstYear = Math.max(year - 10, Number([...counts.keys()].sort()[0].slice(0, 4)));
+  const monthLabels = ["Janv.", "Févr.", "Mars", "Avr.", "Mai", "Juin", "Juil.", "Août", "Sept.", "Oct.", "Nov.", "Déc."];
+  const closingMonth = report.through.slice(0, 7);
+  const monthlyRows = Array.from({ length: year - firstYear + 1 }, (_, index) => {
+    const salesYear = firstYear + index;
+    let total = 0;
+    const months = monthLabels.map((_, monthIndex) => {
+      const month = `${salesYear}-${String(monthIndex + 1).padStart(2, "0")}`;
+      if (month > closingMonth) return "—";
+      const value = counts.get(month) ?? 0;
+      total += value;
+      return units(value);
+    });
+    return [String(salesYear), ...months, units(total)];
+  });
+  const sample = slide(titleRows.length ? "Ventes mensuelles d’un titre" : "Ventes mensuelles par langue",
+    `${titleRows.length ? featuredTitle : featuredLanguage} (exemplaires nets)`,
+    "La dernière année inclut les ventes comptabilisées jusqu’à la date du rapport.");
+  table(sample, ["Année", ...monthLabels, "Total"], monthlyRows,
+    [116, ...monthLabels.map(() => 76), 100], { top: 181, rowHeight: 34, size: 14 });
+  foot(sample, `Données arrêtées au ${closingDate}. Le fichier Historique des ventes permet de consulter les autres titres et langues.`);
 }
 
 const marketplaces = {
@@ -251,7 +284,7 @@ const reportAuthors = external
   : report.authors;
 for (let start = 0; start < reportAuthors.length; start += 10) {
   const authors = slide(start ? "Redevances par auteur (suite)" : "Redevances par auteur",
-    `${period}. Parts provisoires à vérifier avant versement.`);
+    `${period}. Montants provisoires au jour de l’extraction.`);
   table(authors, ["Auteur", "Ex. associés", "Part USD", "Ajustée USD", "Ajustée F CFA"],
     reportAuthors.slice(start, start + 10).map((row) => [
       row.author, units(row.net_units), usd(row.share_usd), usd(row.adjusted_usd), units(row.adjusted_fcfa),
