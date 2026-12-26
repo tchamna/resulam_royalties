@@ -13,11 +13,15 @@ from ..config import (
     TITLE_NORMALIZATION,
     BOOK_NICKNAME_MAPPING,
     EXCHANGE_RATES_HARDCODED,
+    ROYALTY_AUTHORS_BY_EDITION,
+    ROYALTY_EXCLUDED_TRANSLATORS,
     USE_LIVE_RATES,
     CURRENT_YEAR
 )
 from ..utils.exchange_rates import get_exchange_rates
 
+
+_EXCLUDED_TRANSLATOR_NAMES = frozenset(name.casefold() for name in ROYALTY_EXCLUDED_TRANSLATORS)
 
 class DataLoader:
     """Handles loading of all data files"""
@@ -307,6 +311,25 @@ class RoyaltiesProcessor:
     """Process royalties data with calculations"""
     
     @staticmethod
+    def exclude_translator_credits(authors_str: str) -> str:
+        """Remove confirmed translator credits from the royalty allocation."""
+        if not isinstance(authors_str, str):
+            return authors_str
+
+        credits = [credit.strip() for credit in authors_str.split(",")]
+        eligible = []
+        for credit in credits:
+            key = " ".join(AUTHOR_NORMALIZATION.get(credit, credit).casefold().split())
+            key = re.sub(r"\s*\((?:translator|traducteur|traductrice)\)$", "", key)
+            if key not in _EXCLUDED_TRANSLATOR_NAMES:
+                eligible.append(credit)
+
+        if len(eligible) == len(credits):
+            return authors_str
+        # A work without a remaining author credit belongs to the publisher pool.
+        return ", ".join(credit for credit in eligible if credit) or "Resulam"
+
+    @staticmethod
     def count_authors(authors_str: str) -> int:
         """Count number of authors in comma-separated string"""
         if not isinstance(authors_str, str):
@@ -349,7 +372,8 @@ class RoyaltiesProcessor:
         # Language is already set from books database via mapper.get_language()
         # No need to overwrite with LanguageClassifier
         
-        # Count authors
+        # Use eligible authors for both the share denominator and the exported rows.
+        df['Authors'] = df['Authors'].map(RoyaltiesProcessor.exclude_translator_credits)
         df['Authors Count'] = df['Authors'].apply(RoyaltiesProcessor.count_authors)
         
         # Convert to USD
@@ -424,7 +448,9 @@ def load_and_process_all_data(
     
     # First, add the new columns to sell_history
     sell_history['book_nick_name'] = sell_history['Title'].apply(mapper.get_book_nickname)
-    sell_history['Authors'] = sell_history['Title'].apply(mapper.get_authors)
+    catalog_authors = sell_history['Title'].apply(mapper.get_authors)
+    reviewed_authors = sell_history['ASIN/ISBN'].astype(str).map(ROYALTY_AUTHORS_BY_EDITION)
+    sell_history['Authors'] = reviewed_authors.fillna(catalog_authors)
     sell_history['Language'] = sell_history['Title'].apply(mapper.get_language)
     
     # Select columns of interest

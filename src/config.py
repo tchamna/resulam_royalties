@@ -101,6 +101,24 @@ AUTHOR_NORMALIZATION = {
     "Martine Rosette Ngo Bibuth": "Martine Rosette Ngo Bibuth",
 }
 
+# Resulam confirmed that these credits are translation work, without author royalties.
+ROYALTY_EXCLUDED_TRANSLATORS = frozenset({
+    "Charles Palan",
+    "Sylvanus Mwamba Bulobo",
+    "Jelium Kamphandira",
+    "Isaa Adari",
+    "Thiouba Tall",
+})
+
+# Edition credits confirmed during the catalog review.
+ROYALTY_AUTHORS_BY_EDITION = {
+    "9798251758016": "Shck Tchamna, Mə̂fo Gòmlù' Motoum",
+    "9798483175674": "Shck Tchamna, Shck Deukam",
+    "B0865QYPPZ": "Shck Tchamna, Shck Deukam",
+    "9781511920407": "Shck Tchamna, Shck Deukam",
+    "B09691SZ4X": "Shck Tchamna, Deeh Segallo",
+}
+
 # Title normalization mapping
 TITLE_NORMALIZATION = {
     "Conversation de base": "Conversations de base",
