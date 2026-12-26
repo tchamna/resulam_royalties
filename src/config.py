@@ -33,7 +33,7 @@ EC2_ROYALTIES_HISTORY_PATH_FALLBACK = DATA_DIR_LOCAL / f"KDP_OrdersResulamBookSa
 EC2_RESOURCES_DATABASE_PATH = DATA_DIR_LOCAL / "Resulam_resources_database.csv"
 
 # Determine which paths to use - prioritize S3-downloaded files, fallback to local
-def _get_data_paths():
+def get_data_paths():
     """Resolve data paths based on environment and file availability."""
     def _best_royalties(primary, fallback):
         if primary.exists():
@@ -60,7 +60,7 @@ def _get_resource_database_path(books_database_path):
         return LOCAL_RESOURCES_DATABASE_PATH
     return EC2_RESOURCES_DATABASE_PATH
 
-BOOKS_DATABASE_PATH, ROYALTIES_HISTORY_PATH = _get_data_paths()
+BOOKS_DATABASE_PATH, ROYALTIES_HISTORY_PATH = get_data_paths()
 RESOURCES_DATABASE_PATH = _get_resource_database_path(BOOKS_DATABASE_PATH)
 
 # Author name normalization mapping

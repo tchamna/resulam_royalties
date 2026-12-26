@@ -11,6 +11,16 @@ import logging
 import threading
 import time
 from datetime import datetime
+from botocore.exceptions import ClientError
+
+from ..config import (
+    EC2_BOOKS_DATABASE_PATH,
+    EC2_RESOURCES_DATABASE_PATH,
+    EC2_ROYALTIES_HISTORY_PATH,
+    EC2_ROYALTIES_HISTORY_PATH_FALLBACK,
+)
+
+_S3_NOT_FOUND = {"404", "NoSuchKey", "NotFound"}
 
 logger = logging.getLogger(__name__)
 
@@ -73,20 +83,22 @@ def check_s3_file_modified(bucket: str, s3_key: str, local_path: str, region: st
         True if S3 file is newer or local file doesn't exist
     """
     try:
-        if not os.path.exists(local_path):
-            return True
-        
         s3 = boto3.client('s3', region_name=region)
         response = s3.head_object(Bucket=bucket, Key=s3_key)
         s3_last_modified = response['LastModified']
-        
-        local_modified = datetime.fromtimestamp(os.path.getmtime(local_path))
-        # Make local_modified timezone-aware to match S3
-        local_modified = local_modified.replace(tzinfo=s3_last_modified.tzinfo)
-        
+        try:
+            local_modified = datetime.fromtimestamp(
+                os.path.getmtime(local_path), tz=s3_last_modified.tzinfo
+            )
+        except FileNotFoundError:
+            return True
         return s3_last_modified > local_modified
+    except ClientError as e:
+        if e.response["Error"]["Code"] not in _S3_NOT_FOUND:
+            logger.warning("Could not check S3 object %s: %s", s3_key, e)
+        return False
     except Exception as e:
-        logger.warning(f"Error checking S3 file modification time: {e}")
+        logger.warning("Could not check S3 object %s: %s", s3_key, e)
         return False
 
 
@@ -190,22 +202,27 @@ def sync_data_on_startup():
         print("⚠️  S3_BUCKET not set, skipping S3 sync")
         return False
     
-    # Define files to download (S3 key -> local path)
-    # Use /app/data for Docker container, otherwise use project data dir
-    if os.path.exists('/app'):
-        data_dir = Path('/app/data')
-    else:
-        project_root = Path(__file__).parent.parent.parent
-        data_dir = project_root / "data"
-    
+    royalties_path = EC2_ROYALTIES_HISTORY_PATH
+    try:
+        s3 = boto3.client('s3', region_name=region)
+        s3.head_object(Bucket=bucket, Key=royalties_path.name)
+    except ClientError as e:
+        if e.response["Error"]["Code"] not in _S3_NOT_FOUND:
+            logger.error("Could not check current-year workbook: %s", e)
+            return False
+        royalties_path = EC2_ROYALTIES_HISTORY_PATH_FALLBACK
+    except Exception as e:
+        logger.error("Could not check current-year workbook: %s", e)
+        return False
+
     files_to_download = [
-        ('KDP_OrdersResulamBookSales2015_2025RoyaltiesReportsHistory.xlsx', 
-         str(data_dir / 'KDP_OrdersResulamBookSales2015_2025RoyaltiesReportsHistory.xlsx')),
-        ('Resulam_books_database_Amazon_base_de_donnee_livres.csv',
-         str(data_dir / 'Resulam_books_database_Amazon_base_de_donnee_livres.csv')),
-        ('Resulam_resources_database.csv',
-         str(data_dir / 'Resulam_resources_database.csv')),
+        (path.name, str(path))
+        for path in (royalties_path, EC2_BOOKS_DATABASE_PATH, EC2_RESOURCES_DATABASE_PATH)
     ]
+    watched_files = files_to_download.copy()
+    if royalties_path != EC2_ROYALTIES_HISTORY_PATH:
+        current = EC2_ROYALTIES_HISTORY_PATH
+        watched_files.append((current.name, str(current)))
     
     print(f"📡 Syncing {len(files_to_download)} files from s3://{bucket}")
     success = download_s3_files(bucket, files_to_download, region)
@@ -220,7 +237,7 @@ def sync_data_on_startup():
     try:
         interval = int(auto_sync_interval)
         if interval > 0:
-            start_background_sync(bucket, files_to_download, region, interval)
+            start_background_sync(bucket, watched_files, region, interval)
     except ValueError:
         logger.warning(f"Invalid AUTO_SYNC_INTERVAL value: {auto_sync_interval}")
     

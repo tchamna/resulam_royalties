@@ -383,14 +383,20 @@ class RoyaltiesProcessor:
         return df_exploded
 
 
-def load_and_process_all_data() -> Dict[str, pd.DataFrame]:
+def load_and_process_all_data(
+    books_path: Path = None,
+    royalties_path: Path = None,
+    exchange_rates: Dict[str, float] = None,
+) -> Dict[str, pd.DataFrame]:
     """
     Main function to load and process all data
     Returns dictionary with processed dataframes
     """
     # Load data
-    books_df = DataLoader.load_books_database()
-    sell_history, ebook_df, paper_df, hardcover_df = DataLoader.load_royalties_data()
+    books_df = DataLoader.load_books_database() if books_path is None else DataLoader.load_books_database(books_path)
+    sales_sheets = (DataLoader.load_royalties_data() if royalties_path is None
+                    else DataLoader.load_royalties_data(royalties_path))
+    sell_history, ebook_df, paper_df, hardcover_df = sales_sheets
     
     # Clean books database
     books_df = DataCleaner.normalize_titles(books_df)
@@ -431,7 +437,7 @@ def load_and_process_all_data() -> Dict[str, pd.DataFrame]:
     # Process royalties
     royalties_history = sell_history[columns_of_interest].copy()
     royalties_history = RoyaltiesProcessor.process_royalties(
-        royalties_history, mapper, ebook_list, paper_list, hardcover_list
+        royalties_history, mapper, ebook_list, paper_list, hardcover_list, exchange_rates
     )
     
     # Explode authors for individual analysis

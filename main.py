@@ -29,11 +29,7 @@ from src.data import load_and_process_all_data
 from src.dashboard import create_dashboard, create_public_dashboard, create_multi_page_dashboard
 from src.utils.helpers import export_processed_data, validate_data_files
 from src.utils.s3_sync import sync_data_on_startup
-from src.config import (
-    BOOKS_DATABASE_PATH,
-    ROYALTIES_HISTORY_PATH,
-    USE_LIVE_RATES
-)
+from src.config import USE_LIVE_RATES, get_data_paths
 
 
 def _run_public_app(data, host: str, port: int, debug: bool):
@@ -81,6 +77,7 @@ def main():
     # Sync data from S3 if configured
     print("\n📡 Checking for S3 data sync...")
     sync_data_on_startup()
+    books_path, royalties_path = get_data_paths()
     
     # Show exchange rate configuration
     rate_source = "🌐 LIVE (from API)" if USE_LIVE_RATES else "🔒 HARDCODED"
@@ -90,8 +87,8 @@ def main():
     # Validate data files exist
     print("\n🔍 Validating data files...")
     required_files = [
-        BOOKS_DATABASE_PATH,
-        ROYALTIES_HISTORY_PATH
+        books_path,
+        royalties_path
     ]
     
     if not validate_data_files(required_files):
@@ -102,7 +99,7 @@ def main():
     # Load and process data
     print("\n📊 Loading and processing data...")
     try:
-        data = load_and_process_all_data()
+        data = load_and_process_all_data(books_path, royalties_path)
         print(f"✅ Data loaded successfully!")
         print(f"   - Books: {len(data['books'])} records")
         print(f"   - Royalties: {len(data['royalties_history'])} records")

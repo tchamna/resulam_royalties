@@ -1,0 +1,207 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+const args = process.argv.slice(2);
+const external = args.includes("--external");
+const [reportPath, deckPath, previewDir] = args.filter((arg) => arg !== "--external");
+const artifactModule = process.env.RESULAM_ARTIFACT_TOOL;
+const { Presentation, PresentationFile } = await import(
+  artifactModule ? pathToFileURL(artifactModule).href : "@oai/artifact-tool"
+);
+const report = JSON.parse(await fs.readFile(reportPath, "utf8"));
+const deck = Presentation.create({ slideSize: { width: 1280, height: 720 } });
+
+const font = "Charis SIL";
+deck.theme.defaultFont = font;
+const ink = "#152943";
+const paper = "#FFFFFF";
+const blue = "#244D76";
+const terracotta = "#9D3B23";
+const secondary = "#4E5F72";
+const invisible = { style: "solid", fill: "none", width: 0 };
+const number = new Intl.NumberFormat("fr-FR");
+const money = new Intl.NumberFormat("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const units = (value) => number.format(value);
+const usd = (value) => `${money.format(value)} $`;
+const date = new Date(`${report.through}T00:00:00Z`);
+const year = date.getUTCFullYear();
+const closingDate = new Intl.DateTimeFormat("fr-FR", {
+  timeZone: "UTC", day: "numeric", month: "long", year: "numeric",
+}).format(date);
+const period = `Du 1ᵉʳ janvier au ${closingDate}`;
+const sources = `Amazon KDP Orders, Combined Sales et onglets Royalty. Export ${report.workbook}.`;
+
+function text(slide, name, value, left, top, width, height, size, options = {}) {
+  const shape = slide.shapes.add({
+    name, geometry: "textbox", position: { left, top, width, height }, fill: "none", line: invisible,
+  });
+  shape.text = value;
+  shape.text.style = {
+    typeface: font, fontSize: `${size}pt`, color: ink, ...options,
+    insets: { left: 0, right: 0, top: 0, bottom: 0 },
+  };
+}
+
+function slide(title, subtitle, notes = "") {
+  const page = deck.slides.add();
+  page.background.fill = paper;
+  text(page, "title", title, 76, 52, 1128, 69, 37, { bold: true });
+  text(page, "subtitle", subtitle.replace(/\.$/, ""), 76, 132, 1128, 55, 17, { color: secondary });
+  text(page, "footer", `Resulam  /  KDP  /  ${year}  /  Provisoire`, 76, 671, 990, 24, 11, { color: secondary });
+  text(page, "page number", String(deck.slides.items.length), 1154, 671, 50, 24, 11, { alignment: "right", color: secondary });
+  page.speakerNotes.text = `${sources}\n${notes}`;
+  return page;
+}
+
+function table(page, header, data, widths, { top = 195, rowHeight = 35, size = 15, left = 76 } = {}) {
+  const values = [header, ...data];
+  const width = widths.reduce((total, value) => total + value, 0);
+  const grid = page.tables.add({
+    rows: values.length, columns: header.length, left, top, width, height: rowHeight * values.length,
+    columnWidths: widths, values,
+  });
+  grid.cells.block({ row: 0, column: 0, rowCount: values.length, columnCount: header.length }).assign({
+    margins: { top: 3, bottom: 3, left: 10, right: 10 },
+  });
+  for (const [rowIndex, row] of values.entries()) {
+    grid.rows[rowIndex].height = rowHeight;
+    for (const [columnIndex] of row.entries()) {
+      const cell = grid.getCell(rowIndex, columnIndex);
+      cell.fill = rowIndex === 0 ? blue : rowIndex % 2 === 0 ? "#F0F4F9" : paper;
+      cell.text.style = {
+        typeface: font, fontSize: `${size}pt`, bold: rowIndex === 0,
+        color: rowIndex === 0 ? "#FFFFFF" : ink,
+        alignment: columnIndex === 0 ? "left" : "right", verticalAlignment: "middle",
+      };
+    }
+  }
+  grid.borders.assign({ style: "solid", fill: paper, width: 0.5 });
+}
+
+function foot(page, value) {
+  text(page, "method note", value, 76, 615, 1128, 43, 12, { color: secondary });
+}
+
+const cover = deck.slides.add();
+cover.background.fill = paper;
+const coverSource = process.env.RESULAM_COVER_IMAGE
+  ?? new URL("../../../poo-nufi/web/home-hero.jpg", import.meta.url);
+const coverArt = await fs.readFile(coverSource);
+cover.images.add({
+  blob: coverArt.buffer.slice(coverArt.byteOffset, coverArt.byteOffset + coverArt.byteLength),
+  contentType: "image/jpeg",
+  alt: "Deux enfants discutent dans une cour d’école, illustration Poo Nufi.",
+  fit: "contain",
+  position: { left: 634, top: 163, width: 590, height: 329 },
+});
+text(cover, "publisher", "RESULAM", 76, 87, 500, 44, 21, { bold: true, color: terracotta });
+text(cover, "title", "Livres vendus\npar Resulam", 76, 171, 555, 190, 55, { bold: true });
+text(cover, "subtitle", "Ventes et redevances Amazon KDP", 76, 398, 555, 48, 22, { color: blue });
+text(cover, "period", period, 76, 469, 555, 48, 19, { color: secondary });
+text(cover, "status", external ? "Bilan provisoire · Version externe" : "Bilan provisoire · Document interne",
+  76, 638, 555, 34, 14, { color: terracotta });
+text(cover, "illustration credit", "Illustration Poo Nufi", 634, 504, 590, 28, 12, { color: secondary });
+cover.speakerNotes.text = `${sources}\nIllustration de couverture : projet Poo Nufi de Resulam, web/home-hero.jpg.`;
+
+const summary = slide(`${units(report.net_units)} livres vendus`, `${period}. Ventes nettes après remboursements.`);
+const formats = { Paper: "Broché", Ebook: "Livre numérique", HardCover: "Relié", Unknown: "Format non identifié" };
+const formatRows = Object.entries(report.format_units).sort((a, b) => b[1] - a[1]);
+table(summary, ["Format", "Exemplaires nets"], formatRows.map(([label, count]) => [formats[label] ?? label, units(count)]),
+  [330, 205], { rowHeight: 55, size: 19 });
+if (external) {
+  const [leadingFormat] = formatRows[0];
+  text(summary, "leading format", formats[leadingFormat] ?? leadingFormat,
+    714, 240, 470, 78, 32, { bold: true, color: blue });
+  text(summary, "leading format label", "Format le plus vendu", 714, 333, 470, 90, 21);
+} else {
+  text(summary, "gross royalties", usd(report.gross_usd), 714, 231, 470, 100, 50, { bold: true, color: blue });
+  text(summary, "gross royalties label", "Redevances KDP converties en USD", 714, 335, 470, 90, 21);
+}
+foot(summary, "Les données KDP restent provisoires à la date d’extraction.");
+
+const historical = slide("Historique des ventes", "Exemplaires nets par année dans les exports disponibles.",
+  report.history_workbook ? `Historique antérieur, ${report.history_workbook}, Combined Sales.` : "");
+const annual = Object.entries(report.year_units);
+const upper = Math.ceil(Math.max(...annual.map(([, value]) => value)) / 100) * 100;
+historical.charts.add("bar", {
+  position: { left: 76, top: 198, width: 1128, height: 400 },
+  categories: annual.map(([label]) => label === String(year) ? `${label}*` : label),
+  series: [{
+    name: "Exemplaires nets", values: annual.map(([, value]) => value), fill: blue,
+    points: [{ idx: annual.findIndex(([label]) => label === String(year)), fill: terracotta }],
+  }],
+  hasLegend: false,
+  dataLabels: { showValue: true, position: "outEnd", textStyle: { typeface: font, fontSize: "12pt", fill: ink } },
+  xAxis: { textStyle: { typeface: font, fontSize: "13pt", fill: ink } },
+  yAxis: { minimumScale: 0, maximumScale: upper, textStyle: { typeface: font, fontSize: "12pt", fill: ink } },
+});
+foot(historical, `* ${year} au ${closingDate}. Les années précédentes reflètent la couverture des archives disponibles.`);
+
+const marketplaces = {
+  "Amazon.com": "États-Unis", "Amazon.fr": "France", "Amazon.ca": "Canada", "Amazon.de": "Allemagne",
+  "Amazon.it": "Italie", "Amazon.com.be": "Belgique", "Amazon.co.uk": "Royaume-Uni", "Amazon.es": "Espagne",
+  "Amazon.com.au": "Australie", "Amazon.nl": "Pays-Bas", "Amazon.co.jp": "Japon", "Amazon.com.br": "Brésil",
+  "Amazon.in": "Inde", "Amazon.com.mx": "Mexique", "Amazon.pl": "Pologne", "Amazon.se": "Suède",
+};
+const markets = Object.entries(report.market_units);
+for (let offset = 0; offset < markets.length; offset += 10) {
+  const page = slide(offset ? "Ventes par marché Amazon (suite)" : "Ventes par marché Amazon", period);
+  table(page, ["Marché Amazon", "Exemplaires nets"], markets.slice(offset, offset + 10).map(
+    ([market, count]) => [marketplaces[market] ?? market, units(count)],
+  ), [775, 353], { rowHeight: 34 });
+  foot(page, "Le marché correspond à la boutique Amazon utilisée pour la commande.");
+}
+
+const topBooks = external
+  ? slide("Livres les plus vendus", "Les dix premiers titres par nombre d’exemplaires nets")
+  : slide("Redevances par livre", "Les dix premiers titres par montant de redevances KDP");
+const topTitles = external ? [...report.titles].sort((a, b) =>
+  b.net_units - a.net_units || a.Title.localeCompare(b.Title, "fr")) : report.titles;
+const titleRows = topTitles.slice(0, 10).map((row) => {
+  const title = row.Title.length > 73 ? `${row.Title.slice(0, 73).replace(/\s+\S*$/, "")}…` : row.Title;
+  const sales = [title, units(row.net_units)];
+  return external ? sales : [...sales, usd(row.royalties_usd)];
+});
+if (external) {
+  table(topBooks, ["Titre abrégé", "Exemplaires nets"], titleRows, [910, 218], { rowHeight: 34, size: 14 });
+} else {
+  table(topBooks, ["Titre abrégé", "Ex. nets", "Redevances USD"], titleRows, [760, 133, 235], { rowHeight: 34, size: 14 });
+}
+foot(topBooks, "Les éditions d’un même livre sont regroupées selon le catalogue Resulam.");
+
+if (!external) {
+  const share = slide("Répartition des redevances", "Calcul provisoire selon les paramètres du tableau de bord Resulam");
+  table(share, ["Calcul", "Montant USD"], [
+    ["Redevances KDP converties en USD", usd(report.gross_usd)],
+    [`Montant à répartir (${units(report.net_factor * 100)} %)`, usd(report.net_usd)],
+    ["Part des auteurs avant minimum", usd(report.author_total_usd)],
+    ["Part de Resulam avant minimum", usd(report.publisher_usd)],
+    ["Total auteurs avec minimum de 5 $", usd(report.adjusted_author_total_usd)],
+  ], [780, 348], { rowHeight: 53, size: 18 });
+  foot(share, `Total ajusté de ${units(report.adjusted_author_total_fcfa)} F CFA au taux de 655 F CFA par dollar, arrondi au multiple de 5 supérieur par auteur.\nVérifier l’attribution des ${report.author_review_title_count} titres signalés avant tout versement.`);
+  share.speakerNotes.text = `${sources}\nTaux vers l’USD utilisés : ${JSON.stringify(report.rates_to_usd)}. Source des taux : ${report.rates_source}.`;
+}
+
+const reportAuthors = external
+  ? report.authors.filter(({ author }) => author.trim().toLocaleLowerCase("fr") !== "shck tchamna")
+  : report.authors;
+for (let start = 0; start < reportAuthors.length; start += 10) {
+  const authors = slide(start ? "Redevances par auteur (suite)" : "Redevances par auteur",
+    `${period}. Parts provisoires à vérifier avant versement.`);
+  table(authors, ["Auteur", "Ex. associés", "Part USD", "Ajustée USD", "Ajustée F CFA"],
+    reportAuthors.slice(start, start + 10).map((row) => [
+      row.author, units(row.net_units), usd(row.share_usd), usd(row.adjusted_usd), units(row.adjusted_fcfa),
+    ]), [480, 142, 150, 168, 188], { rowHeight: 34, size: 14 });
+  foot(authors, "Un exemplaire coécrit compte pour chaque auteur associé dans ce tableau.");
+}
+
+if (previewDir) {
+  await fs.mkdir(previewDir, { recursive: true });
+  for (const [index, page] of deck.slides.items.entries()) {
+    const image = await deck.export({ slide: page, format: "png", scale: 0.7 });
+    await fs.writeFile(path.join(previewDir, `slide-${index + 1}.png`), new Uint8Array(await image.arrayBuffer()));
+  }
+}
+const pptx = await PresentationFile.exportPptx(deck);
+await pptx.save(deckPath);
