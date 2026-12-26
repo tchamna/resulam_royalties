@@ -16,9 +16,10 @@
   label {display:grid;align-content:start;gap:.35rem}
   .clafrica {display:flex;align-items:center;gap:.35rem;margin-top:.45rem}
   a {color:#244d76}
-  select,input,button {font:inherit;padding:.55rem;color:#152943;border:1px solid #9fb0c1;background:white;min-width:0}
+  input,button {font:inherit;padding:.55rem;color:#152943;border:1px solid #9fb0c1;background:white;min-width:0}
   button {cursor:pointer;color:#fff;background:#244d76;border:0}
-  canvas {width:100%;height:310px;display:block;margin:1rem 0}
+  .chart {margin:1rem 0}
+  canvas {width:100%;height:clamp(220px,34vh,370px);display:block}
   table {border-collapse:collapse;width:100%;margin-top:.8rem}
   th,td {padding:.6rem .75rem;text-align:left;border-bottom:1px solid #dce4ed}
   th+th,td+td{text-align:right}
@@ -34,16 +35,25 @@
 <p>Amazon KDP · Exemplaires nets après remboursements <span id="cutoff"></span></p>
 <section>
 <div class="filters">
-  <label>Langue ou catégorie <select id="lang"><option value="">Toutes les langues</option></select></label>
   <div>
-    <label>Livre <input id="query" type="search" placeholder="Rechercher un titre ou une langue"><select id="book" aria-label="Livre"></select></label>
-    <label class="clafrica"><input id="clafrica" type="checkbox" checked> Clafrica</label>
+    <label>Langue ou catégorie <input id="lang" type="search" list="lang-options" placeholder="Toutes les langues" autocomplete="off"></label>
+    <datalist id="lang-options"></datalist>
+    <label class="clafrica"><input id="lang-clafrica" type="checkbox" checked> Clafrica</label>
   </div>
-  <label>Année <select id="year"><option value="">Toutes les années</option></select></label>
-  <label>Regroupement <select id="group"><option value="year">Par année</option><option value="month">Par mois</option></select></label>
+  <div>
+    <label>Livre <input id="book" type="search" list="book-options" placeholder="Tous les livres" autocomplete="off"></label>
+    <datalist id="book-options"></datalist>
+    <label class="clafrica"><input id="book-clafrica" type="checkbox" checked> Clafrica</label>
+  </div>
+  <label>Année <input id="year" type="search" list="year-options" placeholder="Toutes les années" autocomplete="off"></label>
+  <datalist id="year-options"></datalist>
+  <label>Regroupement <input id="group" type="search" list="group-options" value="Par année" autocomplete="off"></label>
+  <datalist id="group-options"><option value="Par année"></option><option value="Par mois"></option></datalist>
 </div>
 <p id="caption" aria-live="polite"></p>
-<canvas id="chart" role="img" aria-label="Graphique des exemplaires nets par période"></canvas>
+<div class="chart">
+  <canvas id="chart" role="img" aria-label="Graphique des exemplaires nets par période"></canvas>
+</div>
 <button id="csv" type="button">Télécharger les totaux affichés (CSV)</button>
 <div class="periods"><table><thead><tr><th scope="col">Période</th><th scope="col">Exemplaires nets</th></tr></thead><tbody id="records"></tbody></table></div>
 </section>
@@ -53,8 +63,8 @@
 <script>
   const { through, rows, online } = JSON.parse(document.querySelector("#data").textContent);
   const byId = (id) => document.getElementById(id);
-  const language = byId("lang"), book = byId("book"), query = byId("query"), group = byId("group");
-  const clafrica = byId("clafrica"), year = byId("year");
+  const language = byId("lang"), book = byId("book"), group = byId("group"), year = byId("year");
+  const languageClafrica = byId("lang-clafrica"), bookClafrica = byId("book-clafrica");
   const canvas = byId("chart");
   const number = new Intl.NumberFormat("fr-FR");
   const monthFormat = new Intl.DateTimeFormat("fr-FR", { month:"short", year:"numeric", timeZone:"UTC" });
@@ -66,44 +76,42 @@
   else if (end) byId("cutoff").textContent = " · Dernier mois disponible " + monthFormat.format(dateFor(end + "-01"));
   const fold = (value) => value.normalize("NFKD").replace(/\p{Mark}/gu,"").toLowerCase();
   const labels = (values) => [...new Set(values)].sort((a,b)=>a.localeCompare(b,"fr"));
-  for (const value of labels(rows.map(r=>r.language))) language.add(new Option(value,value));
+  function setOptions(id, values) {
+    byId(id).replaceChildren(...values.map(value=>new Option(value,value)));
+  }
+  const languages = labels(rows.map(row=>row.language));
+  setOptions("lang-options", languages);
   const months = [];
   const cursor = rows.length ? dateFor(rows[0].month + "-01") : null;
   while (cursor && cursor.toISOString().slice(0,7) <= end) {
     months.push(cursor.toISOString().slice(0,7));
     cursor.setUTCMonth(cursor.getUTCMonth()+1);
   }
-  for (const value of [...new Set(months.map(month=>month.slice(0,4)))].reverse()) {
-    year.add(new Option(value,value));
-  }
+  const years = [...new Set(months.map(month=>month.slice(0,4)))].reverse();
+  setOptions("year-options", years);
   let displayed = [];
-  const searchTerm = () => {
-    const value = query.value.trim();
+  const searchTerm = (field, clafrica) => {
+    const value = field.value.trim();
     return fold(clafrica.checked && typeof clafrica_map_explicit === "function" ? clafrica_map_explicit(value) : value);
   };
-  const matches = (row, search) => !search || fold(row.title).includes(search) || fold(row.language).includes(search);
-
-  function updateBooks() {
-    const previous = book.value;
-    const search = searchTerm();
-    const titles = labels(rows.filter(r=>(!language.value || language.value===r.language)
-      && matches(r, search)).map(r=>r.title));
-    book.replaceChildren(new Option(search ? "Tous les titres correspondants" : "Tous les livres",""));
-    for (const title of titles) book.add(new Option(title,title));
-    if (titles.includes(previous)) book.value = previous;
-    render();
-  }
+  const matching = (values, term) => {
+    const exact = values.find(value=>fold(value)===term);
+    return exact ? [exact] : values.filter(value=>fold(value).includes(term));
+  };
 
   function render() {
-    const monthly = group.value === "month";
+    const monthly = group.value === "Par mois";
     const bucket = (m) => monthly ? m : m.slice(0,4);
-    const search = searchTerm();
-    const periods = months.filter(month=>!year.value || month.startsWith(year.value));
+    const languageMatches = matching(languages, searchTerm(language, languageClafrica));
+    setOptions("lang-options", languageMatches);
+    const localized = rows.filter(row=>languageMatches.includes(row.language));
+    const bookMatches = matching(labels(localized.map(row=>row.title)), searchTerm(book, bookClafrica));
+    setOptions("book-options", bookMatches);
+    const yearMatches = matching(years, fold(year.value.trim()));
+    const periods = months.filter(month=>yearMatches.includes(month.slice(0,4)));
     const sums = new Map([...new Set(periods.map(bucket))].map(label=>[label,0]));
-    for (const row of rows) {
-      if (language.value && language.value!==row.language) continue;
-      if (book.value && book.value!==row.title) continue;
-      if (!matches(row, search) || (year.value && !row.month.startsWith(year.value))) continue;
+    for (const row of localized) {
+      if (!bookMatches.includes(row.title) || !yearMatches.includes(row.month.slice(0,4))) continue;
       const key = bucket(row.month);
       sums.set(key, (sums.get(key) ?? 0) + row.net_units);
     }
@@ -121,13 +129,18 @@
   }
 
   function draw(values) {
+    const firstActivity = values.findIndex(([,count])=>count !== 0);
+    if (!year.value && firstActivity > 0 && (language.value || book.value)) {
+      values = values.slice(firstActivity);
+    }
     const ratio = window.devicePixelRatio || 1;
-    const width = canvas.clientWidth, height = canvas.clientHeight;
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
     canvas.width = width * ratio;
     canvas.height = height * ratio;
     const ctx = canvas.getContext("2d");
     ctx.scale(ratio, ratio);
-    const left=55, top=18, right=15, bottom=38;
+    const left=50, top=28, right=15, bottom=45;
     const plotWidth=width-left-right, plotHeight=height-top-bottom;
     const upper=Math.max(1,...values.map(v=>v[1])), lower=Math.min(0,...values.map(v=>v[1]));
     const y = (n) => top + (upper - n) * plotHeight / (upper-lower);
@@ -137,33 +150,47 @@
       ctx.strokeStyle="#dce4ed";ctx.beginPath();ctx.moveTo(left,y(n));ctx.lineTo(width-right,y(n));ctx.stroke();
       ctx.fillStyle="#475c71";ctx.textAlign="right";ctx.textBaseline="middle";ctx.fillText(number.format(n),left-8,y(n));
     }
-    const every=Math.max(1,Math.ceil(values.length/Math.max(3,Math.floor(plotWidth/72))));
+    const every=Math.max(1,Math.ceil(76/step));
     values.forEach(([period,n],i)=>{
       const x=left+i*step;
       ctx.fillStyle=i===values.length-1 ? "#9d3b23" : "#244d76";
       ctx.fillRect(x+step*.12,Math.min(y(n),y(0)),step*.76,Math.abs(y(n)-y(0)));
-      if (i%every===0 || i===values.length-1) {
+      if (n !== 0) {
+        ctx.fillStyle="#152943";
+        ctx.textAlign="center";
+        ctx.textBaseline=n < 0 ? "top" : "bottom";
+        ctx.fillText(number.format(n),x+step/2,y(n)+(n < 0 ? 4 : -4),Math.max(1,step-2));
+      }
+      if ((i%every===0 && values.length-1-i>=every) || i===values.length-1) {
         ctx.fillStyle="#475c71";ctx.textAlign="center";ctx.textBaseline="top";
         const label=period.length===7 ? monthFormat.format(dateFor(period+"-01")) : period;
-        ctx.fillText(label,x+step/2,height-bottom+10);
+        const halfLabel=ctx.measureText(label).width/2;
+        const center=Math.min(width-halfLabel-2,Math.max(halfLabel+2,x+step/2));
+        ctx.fillText(label,center,height-bottom+14);
       }
     });
   }
 
-  [language,query,clafrica].forEach(el=>el.addEventListener(el===query?"input":"change",updateBooks));
-  year.addEventListener("change", () => {
-    if (year.value) group.value = "month";
+  [language,book].forEach(field=>field.addEventListener("input",render));
+  [languageClafrica,bookClafrica].forEach(field=>field.addEventListener("change",render));
+  year.addEventListener("input", () => {
+    if (years.includes(year.value)) group.value = "Par mois";
     render();
   });
-  [book,group].forEach(el=>el.addEventListener("change",render));
+  group.addEventListener("input",render);
+  group.addEventListener("focus",()=>group.select());
+  group.addEventListener("blur",()=>{
+    if (group.value !== "Par mois") group.value = "Par année";
+    render();
+  });
   window.addEventListener("resize",()=>draw(displayed));
   byId("csv").addEventListener("click",()=>{
     const csv="\uFEFFPériode;Exemplaires nets\n"+displayed.map(row=>row.join(";")).join("\n");
     const url=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));
-    const link=document.createElement("a");link.href=url;link.download="Resulam-ventes-"+group.value+".csv";
+    const link=document.createElement("a");link.href=url;link.download="Resulam-ventes-"+(group.value === "Par mois" ? "mois" : "annee")+".csv";
     link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   });
-  updateBooks();
+  render();
 </script>
 </body>
 </html>
